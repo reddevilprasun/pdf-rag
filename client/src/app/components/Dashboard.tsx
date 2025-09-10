@@ -28,8 +28,7 @@ import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 // --- NEW: Import uuid for unique message IDs ---
-import { v4 as uuidv4 } from 'uuid';
-
+import { v4 as uuidv4 } from "uuid";
 
 interface Document {
   id: string;
@@ -66,7 +65,9 @@ export default function Dashboard() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAiTyping, setIsAiTyping] = useState(false);
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
+    null
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
 
@@ -76,16 +77,24 @@ export default function Dashboard() {
     if (!token) return;
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/documents`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) throw new Error('Failed to fetch documents');
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/documents`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (!response.ok) throw new Error("Failed to fetch documents");
       const result = await response.json();
-      const fetchedDocs = result.data.map((doc: any) => ({
-        ...doc,
-        size: parseInt(doc.size, 10),
-        uploadedAt: new Date(doc.uploadedAt),
-      })).sort((a: Document, b: Document) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
+      const fetchedDocs = result.data
+        .map((doc: any) => ({
+          ...doc,
+          size: parseInt(doc.size, 10),
+          uploadedAt: new Date(doc.uploadedAt),
+        }))
+        .sort(
+          (a: Document, b: Document) =>
+            b.uploadedAt.getTime() - a.uploadedAt.getTime()
+        );
       setDocuments(fetchedDocs);
     } catch (error) {
       console.error("Error fetching documents:", error);
@@ -99,7 +108,9 @@ export default function Dashboard() {
   }, [isSignedIn, fetchDocuments]);
 
   useEffect(() => {
-    const processingDocs = documents.filter(doc => doc.status === 'processing');
+    const processingDocs = documents.filter(
+      (doc) => doc.status === "processing"
+    );
     if (processingDocs.length === 0) return;
 
     const interval = setInterval(() => {
@@ -120,7 +131,6 @@ export default function Dashboard() {
   useEffect(() => {
     scrollToBottom();
   }, [messages, scrollToBottom, isAiTyping]);
-
 
   const suggestedQuestions = [
     "What are the key findings in this document?",
@@ -179,10 +189,10 @@ export default function Dashboard() {
         setDocuments((prev) => [newDocument, ...prev]);
       } else {
         try {
-            const response = JSON.parse(xhr.responseText);
-            setUploadError(response.message || "An error occurred during upload");
+          const response = JSON.parse(xhr.responseText);
+          setUploadError(response.message || "An error occurred during upload");
         } catch {
-            setUploadError("An error occurred during upload");
+          setUploadError("An error occurred during upload");
         }
       }
     });
@@ -197,7 +207,7 @@ export default function Dashboard() {
       "POST",
       `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/upload`
     );
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.send(formData);
   };
 
@@ -234,7 +244,8 @@ export default function Dashboard() {
       setMessages([
         {
           id: "reset-message",
-          content: "The selected document has been deleted. Please select another document.",
+          content:
+            "The selected document has been deleted. Please select another document.",
           sender: "ai",
           timestamp: new Date(),
         },
@@ -248,18 +259,21 @@ export default function Dashboard() {
     setDocuments((prev) => prev.filter((doc) => doc.id !== docId));
 
     try {
-        const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/documents/${docId}`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${token}` },
-        });
-
-        if (!response.ok) {
-            setDocuments(originalDocuments);
-            throw new Error('Failed to delete document');
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/documents/${docId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
         }
-    } catch (error) {
-        console.error("Error deleting document:", error);
+      );
+
+      if (!response.ok) {
         setDocuments(originalDocuments);
+        throw new Error("Failed to delete document");
+      }
+    } catch (error) {
+      console.error("Error deleting document:", error);
+      setDocuments(originalDocuments);
     }
   };
 
@@ -274,7 +288,10 @@ export default function Dashboard() {
   };
 
   // --- MAJOR CHANGE: Complete rewrite of handleSendMessage to fix all bugs ---
-  const handleSendMessage = async (e: React.FormEvent, messageText?: string) => {
+  const handleSendMessage = async (
+    e: React.FormEvent,
+    messageText?: string
+  ) => {
     e.preventDefault();
     const textToSend = messageText || inputMessage;
     if (!textToSend.trim() || !selectedDocumentId) return;
@@ -296,21 +313,26 @@ export default function Dashboard() {
     setIsAiTyping(true);
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          message: textToSend,
-          documentId: selectedDocumentId,
-        }),
-      });
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/chat`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            message: textToSend,
+            documentId: selectedDocumentId,
+          }),
+        }
+      );
 
       if (!response.ok || !response.body) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to get response from server.');
+        throw new Error(
+          errorData.message || "Failed to get response from server."
+        );
       }
 
       const reader = response.body.getReader();
@@ -330,13 +352,20 @@ export default function Dashboard() {
           isFirstChunk = false;
           setMessages((prev) => [
             ...prev,
-            { id: aiMessageId, content: chunk, sender: "ai", timestamp: new Date() },
+            {
+              id: aiMessageId,
+              content: chunk,
+              sender: "ai",
+              timestamp: new Date(),
+            },
           ]);
         } else {
           // 4. For subsequent chunks, update the existing AI message
           setMessages((prev) =>
             prev.map((msg) =>
-              msg.id === aiMessageId ? { ...msg, content: msg.content + chunk } : msg
+              msg.id === aiMessageId
+                ? { ...msg, content: msg.content + chunk }
+                : msg
             )
           );
         }
@@ -348,7 +377,12 @@ export default function Dashboard() {
       setIsAiTyping(false);
       setMessages((prev) => [
         ...prev,
-        { id: uuidv4(), content: `Error: ${error.message}`, sender: "ai", timestamp: new Date() },
+        {
+          id: uuidv4(),
+          content: `Error: ${error.message}`,
+          sender: "ai",
+          timestamp: new Date(),
+        },
       ]);
     }
   };
@@ -385,7 +419,7 @@ export default function Dashboard() {
   };
 
   const handleSelectDocument = (doc: Document) => {
-    if (doc.status !== 'ready') {
+    if (doc.status !== "ready") {
       return;
     }
     setSelectedDocumentId(doc.id);
@@ -515,9 +549,15 @@ export default function Dashboard() {
               <h3 className="text-sm font-medium text-muted-foreground">
                 Documents ({documents.length})
               </h3>
-               <Button variant="ghost" size="icon" onClick={fetchDocuments} className="h-8 w-8">
-                  <RefreshCw className="h-4 w-4" />
-               </Button>
+              <Button
+                
+                variant="ghost"
+                size="icon"
+                onClick={fetchDocuments}
+                className="h-8 w-8"
+              >
+                <RefreshCw className="h-4 w-4" />
+              </Button>
             </div>
             <ScrollArea className="flex-grow">
               <div className="space-y-3">
@@ -527,8 +567,11 @@ export default function Dashboard() {
                     onClick={() => handleSelectDocument(doc)}
                     className={cn(
                       "p-4 transition-all group",
-                      doc.status === 'ready' ? 'cursor-pointer hover:bg-accent/50' : 'opacity-60 cursor-not-allowed',
-                      selectedDocumentId === doc.id && 'bg-primary/10 border-primary/50 ring-2 ring-primary/50'
+                      doc.status === "ready"
+                        ? "cursor-pointer hover:bg-accent/50"
+                        : "opacity-60 cursor-not-allowed",
+                      selectedDocumentId === doc.id &&
+                        "bg-primary/10 border-primary/50 ring-2 ring-primary/50"
                     )}
                   >
                     <div className="flex items-start space-x-3">
@@ -549,10 +592,13 @@ export default function Dashboard() {
                             • {formatFileSize(doc.size)}
                           </span>
                         </div>
-                        {doc.status === 'error' && doc.error && (
-                            <p className="text-xs text-red-500 mt-1 truncate" title={doc.error}>
-                                Error: {doc.error}
-                            </p>
+                        {doc.status === "error" && doc.error && (
+                          <p
+                            className="text-xs text-red-500 mt-1 truncate"
+                            title={doc.error}
+                          >
+                            Error: {doc.error}
+                          </p>
                         )}
                         <p className="text-xs text-muted-foreground mt-1">
                           {doc.uploadedAt.toLocaleDateString()}
@@ -563,7 +609,10 @@ export default function Dashboard() {
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                          onClick={(e) => { e.stopPropagation(); handleDeleteDocument(doc.id); }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteDocument(doc.id);
+                          }}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -595,7 +644,8 @@ export default function Dashboard() {
                     Select a Document
                   </h2>
                   <p className="text-muted-foreground mb-6">
-                    Please select a &#39;Ready&#39; document from the list on the left to start a conversation.
+                    Please select a &#39;Ready&#39; document from the list on
+                    the left to start a conversation.
                   </p>
                 </div>
               </div>
@@ -722,7 +772,9 @@ export default function Dashboard() {
                       <Button
                         type="submit"
                         disabled={
-                          !inputMessage.trim() || isAiTyping || !selectedDocumentId
+                          !inputMessage.trim() ||
+                          isAiTyping ||
+                          !selectedDocumentId
                         }
                       >
                         <Send className="h-4 w-4" />
