@@ -1,22 +1,21 @@
-"use client"
+"use client";
 
-import type React from "react"
-
-import { useState, useRef, useEffect } from "react"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { Progress } from "@/components/ui/progress"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import type React from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Progress } from "@/components/ui/progress";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@clerk/nextjs";
 import {
   FileText,
   Upload,
   Send,
   User,
   Bot,
-  MoreVertical,
   CheckCircle,
   Clock,
   AlertCircle,
@@ -24,235 +23,381 @@ import {
   Trash2,
   Copy,
   RefreshCw,
-  Lightbulb,
-} from "lucide-react"
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+// --- NEW: Import uuid for unique message IDs ---
+import { v4 as uuidv4 } from 'uuid';
+
 
 interface Document {
-  id: string
-  name: string
-  status: "processing" | "ready" | "error"
-  uploadedAt: Date
-  size: number
-  error?: string
+  id: string;
+  name: string;
+  status: "processing" | "ready" | "error";
+  uploadedAt: Date;
+  size: number;
+  error?: string;
 }
 
 interface Message {
-  id: string
-  content: string
-  sender: "user" | "ai"
-  timestamp: Date
-  isTyping?: boolean
+  id: string;
+  content: string;
+  sender: "user" | "ai";
+  timestamp: Date;
 }
 
 export default function Dashboard() {
-  const [documents, setDocuments] = useState<Document[]>([
-    {
-      id: "1",
-      name: "Annual Report 2024.pdf",
-      status: "ready",
-      uploadedAt: new Date("2024-01-15"),
-      size: 2048000,
-    },
-    {
-      id: "2",
-      name: "Product Specifications.pdf",
-      status: "processing",
-      uploadedAt: new Date("2024-01-16"),
-      size: 1536000,
-    },
-  ])
-
+  const { getToken, isSignedIn } = useAuth();
+  const [documents, setDocuments] = useState<Document[]>([]);
   const [messages, setMessages] = useState<Message[]>([
     {
-      id: "1",
+      id: "initial-ai-message",
       content:
-        "Hello! I can help you analyze and answer questions about your uploaded PDF documents. What would you like to know?",
+        "Hello! Please select a document from the left to begin chatting.",
       sender: "ai",
       timestamp: new Date(),
     },
-  ])
+  ]);
 
-  const [inputMessage, setInputMessage] = useState("")
-  const [isUploading, setIsUploading] = useState(false)
-  const [uploadProgress, setUploadProgress] = useState(0)
-  const [uploadError, setUploadError] = useState<string | null>(null)
-  const [isDragOver, setIsDragOver] = useState(false)
-  const [isAiTyping, setIsAiTyping] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
-  const chatScrollRef = useRef<HTMLDivElement>(null)
+  const [inputMessage, setInputMessage] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isAiTyping, setIsAiTyping] = useState(false);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
-  }
+  const fetchDocuments = useCallback(async () => {
+    if (!isSignedIn) return;
+    const token = await getToken();
+    if (!token) return;
+
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/documents`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error('Failed to fetch documents');
+      const result = await response.json();
+      const fetchedDocs = result.data.map((doc: any) => ({
+        ...doc,
+        size: parseInt(doc.size, 10),
+        uploadedAt: new Date(doc.uploadedAt),
+      })).sort((a: Document, b: Document) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
+      setDocuments(fetchedDocs);
+    } catch (error) {
+      console.error("Error fetching documents:", error);
+    }
+  }, [getToken, isSignedIn]);
 
   useEffect(() => {
-    scrollToBottom()
-  }, [messages])
+    if (isSignedIn) {
+      fetchDocuments();
+    }
+  }, [isSignedIn, fetchDocuments]);
+
+  useEffect(() => {
+    const processingDocs = documents.filter(doc => doc.status === 'processing');
+    if (processingDocs.length === 0) return;
+
+    const interval = setInterval(() => {
+      fetchDocuments();
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [documents, fetchDocuments]);
+
+  // --- CHANGE: Improved scroll-to-bottom logic ---
+  const scrollToBottom = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, scrollToBottom, isAiTyping]);
+
 
   const suggestedQuestions = [
     "What are the key findings in this document?",
     "Can you summarize the main points?",
     "What are the financial highlights?",
     "Are there any important dates or deadlines?",
-  ]
+  ];
 
   const validateFile = (file: File): string | null => {
     if (file.type !== "application/pdf") {
-      return "Only PDF files are allowed"
+      return "Only PDF files are allowed";
     }
     if (file.size > 10 * 1024 * 1024) {
-      return "File size must be less than 10MB"
+      return "File size must be less than 10MB";
     }
-    return null
-  }
+    return null;
+  };
 
-  const handleFileUpload = (file: File) => {
-    const error = validateFile(file)
+  const handleFileUpload = async (file: File) => {
+    const error = validateFile(file);
     if (error) {
-      setUploadError(error)
-      return
+      setUploadError(error);
+      return;
+    }
+    const token = await getToken();
+    if (!token) {
+      setUploadError("You must be logged in to upload files.");
+      return;
     }
 
-    setUploadError(null)
-    setIsUploading(true)
-    setUploadProgress(0)
+    setUploadError(null);
+    setIsUploading(true);
+    setUploadProgress(0);
 
-    const interval = setInterval(() => {
-      setUploadProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval)
-          setIsUploading(false)
+    const formData = new FormData();
+    formData.append("file", file);
 
-          const newDoc: Document = {
-            id: Date.now().toString(),
-            name: file.name,
-            status: "processing",
-            uploadedAt: new Date(),
-            size: file.size,
-          }
+    const xhr = new XMLHttpRequest();
 
-          setDocuments((prev) => [...prev, newDoc])
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) {
+        const percentComplete = (event.loaded / event.total) * 100;
+        setUploadProgress(percentComplete);
+      }
+    });
 
-          setTimeout(() => {
-            setDocuments((prev) => prev.map((doc) => (doc.id === newDoc.id ? { ...doc, status: "ready" } : doc)))
-          }, 3000)
-
-          return 100
+    xhr.addEventListener("load", () => {
+      setIsUploading(false);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const response = JSON.parse(xhr.responseText);
+        const newDocument: Document = {
+          ...response.data,
+          size: parseInt(response.data.size, 10),
+          uploadedAt: new Date(response.data.uploadedAt),
+        };
+        setDocuments((prev) => [newDocument, ...prev]);
+      } else {
+        try {
+            const response = JSON.parse(xhr.responseText);
+            setUploadError(response.message || "An error occurred during upload");
+        } catch {
+            setUploadError("An error occurred during upload");
         }
-        return prev + Math.random() * 15 + 5
-      })
-    }, 300)
-  }
+      }
+    });
+
+    xhr.addEventListener("error", () => {
+      setUploadError("An error occurred during upload");
+      setIsUploading(false);
+      setUploadProgress(0);
+    });
+
+    xhr.open(
+      "POST",
+      `${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/upload`
+    );
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.send(formData);
+  };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+    const file = e.target.files?.[0];
     if (file) {
-      handleFileUpload(file)
+      handleFileUpload(file);
     }
-  }
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragOver(true)
-  }
+    e.preventDefault();
+    setIsDragOver(true);
+  };
 
   const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragOver(false)
-  }
+    e.preventDefault();
+    setIsDragOver(false);
+  };
 
   const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragOver(false)
+    e.preventDefault();
+    setIsDragOver(false);
 
-    const files = Array.from(e.dataTransfer.files)
+    const files = Array.from(e.dataTransfer.files);
     if (files.length > 0) {
-      handleFileUpload(files[0])
+      handleFileUpload(files[0]);
     }
-  }
+  };
 
-  const handleDeleteDocument = (docId: string) => {
-    setDocuments((prev) => prev.filter((doc) => doc.id !== docId))
-  }
+  const handleDeleteDocument = async (docId: string) => {
+    if (selectedDocumentId === docId) {
+      setSelectedDocumentId(null);
+      setMessages([
+        {
+          id: "reset-message",
+          content: "The selected document has been deleted. Please select another document.",
+          sender: "ai",
+          timestamp: new Date(),
+        },
+      ]);
+    }
+
+    const token = await getToken();
+    if (!token) return;
+
+    const originalDocuments = documents;
+    setDocuments((prev) => prev.filter((doc) => doc.id !== docId));
+
+    try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/pdf/documents/${docId}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (!response.ok) {
+            setDocuments(originalDocuments);
+            throw new Error('Failed to delete document');
+        }
+    } catch (error) {
+        console.error("Error deleting document:", error);
+        setDocuments(originalDocuments);
+    }
+  };
 
   const formatFileSize = (bytes: number): string => {
-    if (bytes === 0) return "0 Bytes"
-    const k = 1024
-    const sizes = ["Bytes", "KB", "MB", "GB"]
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
-    return Number.parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i]
-  }
+    if (bytes === 0) return "0 Bytes";
+    const k = 1024;
+    const sizes = ["Bytes", "KB", "MB", "GB"];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return (
+      Number.parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i]
+    );
+  };
 
-  const handleSendMessage = (e: React.FormEvent, messageText?: string) => {
-    e.preventDefault()
-    const textToSend = messageText || inputMessage
-    if (!textToSend.trim()) return
+  // --- MAJOR CHANGE: Complete rewrite of handleSendMessage to fix all bugs ---
+  const handleSendMessage = async (e: React.FormEvent, messageText?: string) => {
+    e.preventDefault();
+    const textToSend = messageText || inputMessage;
+    if (!textToSend.trim() || !selectedDocumentId) return;
 
+    const token = await getToken();
+    if (!token) return;
+
+    // 1. Add user message to state
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: uuidv4(),
       content: textToSend,
       sender: "user",
       timestamp: new Date(),
-    }
+    };
+    setMessages((prev) => [...prev, userMessage]);
+    setInputMessage("");
 
-    setMessages((prev) => [...prev, userMessage])
-    setInputMessage("")
-    setIsAiTyping(true)
+    // 2. Show typing indicator immediately
+    setIsAiTyping(true);
 
-    setTimeout(
-      () => {
-        const responses = [
-          "Based on the document analysis, I found several key insights. The document discusses important topics related to your query. Let me break down the main points for you...",
-          "I've analyzed the relevant sections of your document. Here's what I discovered about your question...",
-          "After reviewing the document content, I can provide you with the following information...",
-          "The document contains valuable information about this topic. Here are the key findings...",
-        ]
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/v1/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message: textToSend,
+          documentId: selectedDocumentId,
+        }),
+      });
 
-        const aiMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          content: responses[Math.floor(Math.random() * responses.length)],
-          sender: "ai",
-          timestamp: new Date(),
+      if (!response.ok || !response.body) {
+        const errorData = await response.json();
+        throw new Error(errorData.message || 'Failed to get response from server.');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let done = false;
+      let isFirstChunk = true;
+      const aiMessageId = uuidv4();
+
+      while (!done) {
+        const { value, done: readerDone } = await reader.read();
+        done = readerDone;
+        const chunk = decoder.decode(value, { stream: true });
+
+        if (isFirstChunk && chunk) {
+          // 3. On first chunk, hide typing indicator and add the new AI message bubble
+          setIsAiTyping(false);
+          isFirstChunk = false;
+          setMessages((prev) => [
+            ...prev,
+            { id: aiMessageId, content: chunk, sender: "ai", timestamp: new Date() },
+          ]);
+        } else {
+          // 4. For subsequent chunks, update the existing AI message
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === aiMessageId ? { ...msg, content: msg.content + chunk } : msg
+            )
+          );
         }
-
-        setIsAiTyping(false)
-        setMessages((prev) => [...prev, aiMessage])
-      },
-      2000 + Math.random() * 1000,
-    )
-  }
+        // 5. Keep scrolling to the bottom as content streams in
+        scrollToBottom();
+      }
+    } catch (error: any) {
+      // Handle errors by adding an error message
+      setIsAiTyping(false);
+      setMessages((prev) => [
+        ...prev,
+        { id: uuidv4(), content: `Error: ${error.message}`, sender: "ai", timestamp: new Date() },
+      ]);
+    }
+  };
 
   const copyToClipboard = (content: string) => {
-    navigator.clipboard.writeText(content)
-  }
+    navigator.clipboard.writeText(content);
+  };
 
   const handleSuggestedQuestion = (question: string) => {
-    const fakeEvent = { preventDefault: () => {} } as React.FormEvent
-    handleSendMessage(fakeEvent, question)
-  }
+    const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+    handleSendMessage(fakeEvent, question);
+  };
 
   const getStatusIcon = (status: Document["status"]) => {
     switch (status) {
       case "ready":
-        return <CheckCircle className="h-4 w-4 text-green-500" />
+        return <CheckCircle className="h-4 w-4 text-green-500" />;
       case "processing":
-        return <Clock className="h-4 w-4 text-yellow-500" />
+        return <Clock className="h-4 w-4 text-yellow-500" />;
       case "error":
-        return <AlertCircle className="h-4 w-4 text-red-500" />
+        return <AlertCircle className="h-4 w-4 text-red-500" />;
     }
-  }
+  };
 
   const getStatusText = (status: Document["status"]) => {
     switch (status) {
       case "ready":
-        return "Ready"
+        return "Ready";
       case "processing":
-        return "Processing"
+        return "Processing";
       case "error":
-        return "Error"
+        return "Error";
     }
-  }
+  };
+
+  const handleSelectDocument = (doc: Document) => {
+    if (doc.status !== 'ready') {
+      return;
+    }
+    setSelectedDocumentId(doc.id);
+    setMessages([
+      {
+        id: `new-chat-${doc.id}`,
+        content: `You are now chatting with "${doc.name}". What would you like to know?`,
+        sender: "ai",
+        timestamp: new Date(),
+      },
+    ]);
+  };
 
   const TypingIndicator = () => (
     <div className="flex items-start space-x-3">
@@ -266,15 +411,16 @@ export default function Dashboard() {
             <div className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce [animation-delay:-0.15s]"></div>
             <div className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce"></div>
           </div>
-          <span className="text-xs text-muted-foreground ml-2">AI is thinking...</span>
+          <span className="text-xs text-muted-foreground ml-2">
+            AI is thinking...
+          </span>
         </div>
       </div>
     </div>
-  )
+  );
 
   return (
     <div className="h-[90vh] flex flex-col bg-background">
-
       <div className="flex-1 flex overflow-hidden">
         <div className="w-[35%] border-r border-border bg-card/30 flex flex-col">
           <div className="p-6 border-b border-border">
@@ -282,7 +428,9 @@ export default function Dashboard() {
 
             <Card
               className={`border-2 border-dashed transition-all duration-200 ${
-                isDragOver ? "border-primary bg-primary/5 scale-[1.02]" : "border-border hover:border-primary/50"
+                isDragOver
+                  ? "border-primary bg-primary/5 scale-[1.02]"
+                  : "border-border hover:border-primary/50"
               }`}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
@@ -295,13 +443,21 @@ export default function Dashboard() {
                       isDragOver ? "bg-primary/20" : "bg-primary/10"
                     }`}
                   >
-                    <Upload className={`h-6 w-6 transition-colors ${isDragOver ? "text-primary" : "text-primary"}`} />
+                    <Upload
+                      className={`h-6 w-6 transition-colors ${
+                        isDragOver ? "text-primary" : "text-primary"
+                      }`}
+                    />
                   </div>
                   <div>
                     <p className="text-sm font-medium">
-                      {isDragOver ? "Drop your PDF here" : "Drag & drop your PDF here"}
+                      {isDragOver
+                        ? "Drop your PDF here"
+                        : "Drag & drop your PDF here"}
                     </p>
-                    <p className="text-xs text-muted-foreground">or click to browse • Max 10MB</p>
+                    <p className="text-xs text-muted-foreground">
+                      or click to browse • Max 10MB
+                    </p>
                   </div>
                   <input
                     ref={fileInputRef}
@@ -329,7 +485,7 @@ export default function Dashboard() {
             {isUploading && (
               <div className="mt-4 space-y-2">
                 <div className="flex items-center justify-between text-sm">
-                  <span>Analyzing document...</span>
+                  <span>Uploading file...</span>
                   <span>{Math.round(uploadProgress)}%</span>
                 </div>
                 <Progress value={uploadProgress} className="h-2" />
@@ -337,9 +493,9 @@ export default function Dashboard() {
             )}
 
             {uploadError && (
-              <Alert className="mt-4 border-destructive/50 bg-destructive/10">
-                <AlertCircle className="h-4 w-4 text-destructive" />
-                <AlertDescription className="text-destructive">
+              <Alert variant="destructive" className="mt-4">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription>
                   {uploadError}
                   <Button
                     variant="ghost"
@@ -354,45 +510,69 @@ export default function Dashboard() {
             )}
           </div>
 
-          <div className="flex-1 p-6">
+          <div className="flex-1 p-6 flex flex-col">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-medium text-muted-foreground">Documents ({documents.length})</h3>
+              <h3 className="text-sm font-medium text-muted-foreground">
+                Documents ({documents.length})
+              </h3>
+               <Button variant="ghost" size="icon" onClick={fetchDocuments} className="h-8 w-8">
+                  <RefreshCw className="h-4 w-4" />
+               </Button>
             </div>
-            <ScrollArea className="h-full">
+            <ScrollArea className="flex-grow">
               <div className="space-y-3">
                 {documents.map((doc) => (
-                  <Card key={doc.id} className="p-4 hover:bg-accent/50 transition-colors group">
+                  <Card
+                    key={doc.id}
+                    onClick={() => handleSelectDocument(doc)}
+                    className={cn(
+                      "p-4 transition-all group",
+                      doc.status === 'ready' ? 'cursor-pointer hover:bg-accent/50' : 'opacity-60 cursor-not-allowed',
+                      selectedDocumentId === doc.id && 'bg-primary/10 border-primary/50 ring-2 ring-primary/50'
+                    )}
+                  >
                     <div className="flex items-start space-x-3">
                       <FileText className="h-5 w-5 text-primary mt-0.5 flex-shrink-0" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate" title={doc.name}>
+                        <p
+                          className="text-sm font-medium truncate"
+                          title={doc.name}
+                        >
                           {doc.name}
                         </p>
                         <div className="flex items-center space-x-2 mt-1">
                           {getStatusIcon(doc.status)}
-                          <span className="text-xs text-muted-foreground">{getStatusText(doc.status)}</span>
-                          <span className="text-xs text-muted-foreground">• {formatFileSize(doc.size)}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {getStatusText(doc.status)}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            • {formatFileSize(doc.size)}
+                          </span>
                         </div>
-                        <p className="text-xs text-muted-foreground mt-1">{doc.uploadedAt.toLocaleDateString()}</p>
+                        {doc.status === 'error' && doc.error && (
+                            <p className="text-xs text-red-500 mt-1 truncate" title={doc.error}>
+                                Error: {doc.error}
+                            </p>
+                        )}
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {doc.uploadedAt.toLocaleDateString()}
+                        </p>
                       </div>
                       <div className="flex space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
                         <Button
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                          onClick={() => handleDeleteDocument(doc.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDeleteDocument(doc.id); }}
                         >
                           <Trash2 className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-8 w-8">
-                          <MoreVertical className="h-4 w-4" />
                         </Button>
                       </div>
                     </div>
                   </Card>
                 ))}
 
-                {documents.length === 0 && (
+                {documents.length === 0 && !isUploading && (
                   <div className="text-center py-8 text-muted-foreground">
                     <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
                     <p className="text-sm">No documents uploaded yet</p>
@@ -404,152 +584,170 @@ export default function Dashboard() {
         </div>
 
         <div className="flex-1 flex flex-col">
-          {messages.length === 1 && !isAiTyping ? (
+          {!selectedDocumentId ? (
             <div className="flex-1 flex items-center justify-center p-8">
               <div className="text-center space-y-6 max-w-lg">
                 <div className="mx-auto w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center">
                   <Bot className="h-8 w-8 text-primary" />
                 </div>
                 <div>
-                  <h2 className="text-2xl font-semibold mb-2">Chat with Your Documents</h2>
+                  <h2 className="text-2xl font-semibold mb-2">
+                    Select a Document
+                  </h2>
                   <p className="text-muted-foreground mb-6">
-                    Upload a PDF on the left to get started. I'll analyze it and answer any questions you have.
+                    Please select a &#39;Ready&#39; document from the list on the left to start a conversation.
                   </p>
-
-                  {documents.some((doc) => doc.status === "ready") && (
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-center space-x-2 text-sm text-muted-foreground">
-                        <Lightbulb className="h-4 w-4" />
-                        <span>Try asking:</span>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2">
-                        {suggestedQuestions.map((question, index) => (
-                          <Button
-                            key={index}
-                            variant="outline"
-                            size="sm"
-                            className="text-left justify-start h-auto py-3 px-4 text-wrap bg-transparent"
-                            onClick={() => handleSuggestedQuestion(question)}
-                          >
-                            {question}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
           ) : (
-            <ScrollArea className="flex-1 p-6" ref={chatScrollRef}>
-              <div className="space-y-6 max-w-4xl mx-auto">
-                {messages.map((message) => (
-                  <div
-                    key={message.id}
-                    className={`flex ${message.sender === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    <div
-                      className={`flex items-start space-x-3 max-w-[85%] group ${
-                        message.sender === "user" ? "flex-row-reverse space-x-reverse" : ""
-                      }`}
-                    >
+            <>
+              {/* Chat container */}
+              <div className="flex-1 flex flex-col overflow-hidden">
+                {/* Scrollable messages area */}
+                <div
+                  ref={messagesContainerRef}
+                  className="flex-1 overflow-y-auto px-6 py-6"
+                >
+                  <div className="space-y-6 max-w-4xl mx-auto">
+                    {messages.map((message) => (
                       <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
+                        key={message.id}
+                        className={`flex ${
                           message.sender === "user"
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-secondary text-secondary-foreground"
+                            ? "justify-end"
+                            : "justify-start"
                         }`}
                       >
-                        {message.sender === "user" ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-                      </div>
-                      <div className="flex-1 space-y-1">
                         <div
-                          className={`rounded-lg px-4 py-3 relative ${
+                          className={`flex items-start space-x-3 max-w-[85%] group ${
                             message.sender === "user"
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-card border border-border"
+                              ? "flex-row-reverse space-x-reverse"
+                              : ""
                           }`}
                         >
-                          <p className="text-sm leading-relaxed text-pretty">{message.content}</p>
-                          <div className="flex items-center justify-between mt-3">
-                            <p
-                              className={`text-xs ${
-                                message.sender === "user" ? "text-primary-foreground/70" : "text-muted-foreground"
+                          <div
+                            className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
+                              message.sender === "user"
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-secondary text-secondary-foreground"
+                            }`}
+                          >
+                            {message.sender === "user" ? (
+                              <User className="h-4 w-4" />
+                            ) : (
+                              <Bot className="h-4 w-4" />
+                            )}
+                          </div>
+                          <div className="flex-1 space-y-1">
+                            <div
+                              className={`rounded-lg px-4 py-3 relative ${
+                                message.sender === "user"
+                                  ? "bg-primary text-primary-foreground"
+                                  : "bg-card border border-border"
                               }`}
                             >
-                              {message.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                            </p>
-                            <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-6 w-6"
-                                onClick={() => copyToClipboard(message.content)}
-                              >
-                                <Copy className="h-3 w-3" />
-                              </Button>
-                              {message.sender === "ai" && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-6 w-6"
-                                  onClick={() => handleSuggestedQuestion("Can you elaborate on this?")}
+                              <div className="prose prose-sm dark:prose-invert max-w-none">
+                                <ReactMarkdown
+                                  remarkPlugins={[remarkGfm]}
+                                  components={{
+                                    a: ({ node, ...props }) => (
+                                      <a
+                                        {...props}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-primary hover:underline"
+                                      />
+                                    ),
+                                  }}
                                 >
-                                  <RefreshCw className="h-3 w-3" />
-                                </Button>
-                              )}
+                                  {message.content}
+                                </ReactMarkdown>
+                              </div>
+                              <div className="flex items-center justify-between mt-3">
+                                <p
+                                  className={`text-xs ${
+                                    message.sender === "user"
+                                      ? "text-primary-foreground/70"
+                                      : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {message.timestamp.toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </p>
+                                <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6"
+                                    onClick={() =>
+                                      copyToClipboard(message.content)
+                                    }
+                                  >
+                                    <Copy className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                              </div>
                             </div>
                           </div>
                         </div>
                       </div>
-                    </div>
+                    ))}
+
+                    {isAiTyping && (
+                      <div className="flex justify-start">
+                        <TypingIndicator />
+                      </div>
+                    )}
                   </div>
-                ))}
-
-                {isAiTyping && (
-                  <div className="flex justify-start">
-                    <TypingIndicator />
-                  </div>
-                )}
-
-                <div ref={messagesEndRef} />
-              </div>
-            </ScrollArea>
-          )}
-
-          <div className="border-t border-border p-6">
-            <form onSubmit={handleSendMessage} className="space-y-4">
-              <div className="flex space-x-4">
-                <Input
-                  value={inputMessage}
-                  onChange={(e) => setInputMessage(e.target.value)}
-                  placeholder="Ask a question about your document..."
-                  className="flex-1"
-                  disabled={isAiTyping}
-                />
-                <Button type="submit" disabled={!inputMessage.trim() || isAiTyping}>
-                  <Send className="h-4 w-4" />
-                </Button>
-              </div>
-
-              {documents.some((doc) => doc.status === "ready") && messages.length > 1 && (
-                <div className="flex flex-wrap gap-2">
-                  {suggestedQuestions.slice(0, 2).map((question, index) => (
-                    <Badge
-                      key={index}
-                      variant="secondary"
-                      className="cursor-pointer hover:bg-secondary/80 transition-colors"
-                      onClick={() => handleSuggestedQuestion(question)}
-                    >
-                      {question}
-                    </Badge>
-                  ))}
                 </div>
-              )}
-            </form>
-          </div>
+
+                {/* Input area fixed at bottom */}
+                <div className="border-t border-border p-6">
+                  <form
+                    onSubmit={handleSendMessage}
+                    className="space-y-4"
+                    autoComplete="off"
+                  >
+                    <div className="flex space-x-4">
+                      <Input
+                        value={inputMessage}
+                        onChange={(e) => setInputMessage(e.target.value)}
+                        placeholder="Ask a question about the selected document..."
+                        className="flex-1"
+                        disabled={isAiTyping || !selectedDocumentId}
+                      />
+                      <Button
+                        type="submit"
+                        disabled={
+                          !inputMessage.trim() || isAiTyping || !selectedDocumentId
+                        }
+                      >
+                        <Send className="h-4 w-4" />
+                      </Button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {suggestedQuestions.slice(0, 2).map((question, index) => (
+                        <Badge
+                          key={index}
+                          variant="secondary"
+                          className="cursor-pointer hover:bg-secondary/80 transition-colors"
+                          onClick={() => handleSuggestedQuestion(question)}
+                        >
+                          {question}
+                        </Badge>
+                      ))}
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>
-  )
+  );
 }

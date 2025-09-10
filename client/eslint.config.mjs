@@ -22,7 +22,8 @@ const eslintConfig = [
   },
   {
     rules: {
-      "@typescript-eslint/no-implicit-any-catch": "off"
+      "@typescript-eslint/no-implicit-any-catch": "off",
+      "@typescript-eslint/no-explicit-any": "off",
     }
   }  
 ];
