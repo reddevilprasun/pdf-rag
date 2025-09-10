@@ -10,6 +10,8 @@
 !.yarn/releases
 !.yarn/versions
 
+.vscode
+
 /logs
 /dist
 
@@ -42,3 +44,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/src/generated/prisma

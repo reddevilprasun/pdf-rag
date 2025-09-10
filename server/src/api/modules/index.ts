@@ -1,18 +1,18 @@
 import express from 'express';
-import { UserRoutes } from './pdf/pdf.route';
+import { PdfRoutes } from './pdf/pdf.route';
+import { ChatRoutes } from './chat/chat.route';
 
 const router = express.Router();
 
 const moduleRoutes = [
   {
-    path: '/users',
-    route: UserRoutes,
+    path: '/pdf',
+    route: PdfRoutes,
   },
-  // Add other module routes here
-  // {
-  //   path: '/products',
-  //   route: ProductRoutes,
-  // }
+  {
+    path: '/chat',
+    route: ChatRoutes,
+  }
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

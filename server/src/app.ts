@@ -4,9 +4,11 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import routes from './api/modules';
 import 'express-async-errors'; // Handles async errors automatically
+import { clerkMiddleware, requireAuth } from '@clerk/express'
 
 const app: Application = express();
 
+app.use(clerkMiddleware());
 // Core Middleware
 app.use(cors()); // Enable Cross-Origin Resource Sharing
 app.use(helmet()); // Set security-related HTTP headers
