@@ -3,6 +3,10 @@ import { Queue } from 'bullmq';
 import fs from 'fs/promises';
 import { QdrantClient } from '@qdrant/js-client-rest';
 import { prisma } from '../../../prismaClient';
+import path from 'path';
+import crypto from 'crypto';
+import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { s3 } from '../../../helper/s3Client';
 
 const pdfProcessingQueue = new Queue('pdf-processing', {
   connection: {
@@ -10,6 +14,17 @@ const pdfProcessingQueue = new Queue('pdf-processing', {
     port: parseInt(process.env.REDIS_PORT || '6379', 10),
   },
 });
+
+const S3_BUCKET = process.env.S3_BUCKET!;
+const S3_PREFIX = process.env.S3_PREFIX || 'uploads';
+
+const makeS3Key = (userId: string, originalname: string) => {
+  const ext = path.extname(originalname) || '.pdf';
+  const base = path.basename(originalname, ext);
+  const safeBase = base.replace(/[^a-zA-Z0-9-_]/g, '_').slice(0, 80);
+  const uid = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  return `${S3_PREFIX}/${userId}/${safeBase}-${uid}${ext}`;
+};
 
 const uploadPdf = async (req: Request, res: Response) => {
   if (!req.file) {
@@ -26,13 +41,21 @@ const uploadPdf = async (req: Request, res: Response) => {
   }
 
   try {
+    const key = makeS3Key(userId, req.file.originalname);
+
+    await s3.send(new PutObjectCommand({
+      Bucket: S3_BUCKET,
+      Key: key,
+      Body: req.file.buffer,
+      ContentType: req.file.mimetype || 'application/pdf',
+    }));
     // Create document record in PostgreSQL
     const document = await prisma.document.create({
       data: {
         userId,
         name: req.file.originalname,
         size: req.file.size,
-        path: req.file.path,
+        path: key,
         status: 'processing',
       },
     });
@@ -40,7 +63,8 @@ const uploadPdf = async (req: Request, res: Response) => {
     // Add job to the queue
     await pdfProcessingQueue.add('process-pdf', {
       documentId: document.id,
-      filePath: req.file.path,
+      s3Bucket: S3_BUCKET, // Ensure this is passed correctly
+      s3Key: key,
     });
 
     res.status(202).json({
@@ -122,7 +146,14 @@ const deleteDocument = async (req: Request, res: Response) => {
         console.error(`Failed to delete file: ${document.path}`, err)
       );
 
-    // 3. Delete from PostgreSQL
+    // 3. Delete from AWS S3
+    try {
+      await s3.send(new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: document.path }));
+    } catch (e) {
+      console.warn('S3 delete failed (continuing):', e);
+    }
+
+    // 4. Delete from PostgreSQL
     await prisma.document.delete({
       where: { id: documentId },
     });
