@@ -1,0 +1,32 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: server-pdb
+  namespace: pdf-rag
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: server
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-pdb
+  namespace: pdf-rag
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: client-pdb
+  namespace: pdf-rag
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: client
